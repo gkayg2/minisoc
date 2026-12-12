@@ -51,7 +51,7 @@ VMS = {
   "kali" => {
     box: "kalilinux/rolling", box_version: "2026.2.0",
     ip: "#{LAB_NET}.50", mem: 2048, cpus: 2,
-    provision: nil, autostart: false, # Phase 5
+    provision: [{ path: "provision/kali/setup_kali.sh" }], autostart: false,
   },
 }
 
@@ -82,6 +82,12 @@ Vagrant.configure("2") do |config|
       (spec[:provision] || []).each_with_index do |p, i|
         node.vm.provision "step#{i + 1}", type: "shell", path: p[:path],
                           args: p[:args], reboot: p.fetch(:reboot, false)
+      end
+
+      # On-demand log collection: vagrant provision <vm> --provision-with collect
+      if spec[:windows]
+        node.vm.provision "collect", type: "shell", run: "never",
+                          path: "provision/common/collect_windows.ps1"
       end
     end
   end

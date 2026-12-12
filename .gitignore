@@ -13,3 +13,4 @@ lab/**/*.secret
 lab/.vagrant/
 .vagrant/
 lab/.secrets/
+lab/.collect/
