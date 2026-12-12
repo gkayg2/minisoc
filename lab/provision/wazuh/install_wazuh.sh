@@ -41,6 +41,32 @@ if [ -f /etc/apt/sources.list.d/wazuh.list ]; then
   sed -i 's/^deb /#deb /' /etc/apt/sources.list.d/wazuh.list
 fi
 
+# --- Lab tuning: keep Wazuh small enough to share a laptop ---
+# 1) Vulnerability detection downloads a ~10 GB feed that keeps refreshing; no lab
+#    scenario uses it. Re-enable: set <enabled>yes</enabled> in that block, then restart.
+CONF=/var/ossec/etc/ossec.conf
+restart_mgr=0
+if sed -n '/<vulnerability-detection>/,/<\/vulnerability-detection>/p' "$CONF" | grep -q '<enabled>yes</enabled>'; then
+  sed -i '/<vulnerability-detection>/,/<\/vulnerability-detection>/ s#<enabled>yes</enabled>#<enabled>no</enabled>#' "$CONF"
+  restart_mgr=1
+  echo "[wazuh] Vulnerability detection disabled."
+fi
+# 2) Cap the indexer's Java heap (the installer sizes it to half the VM's RAM).
+HEAP=1g
+JVM=/etc/wazuh-indexer/jvm.options
+if ! grep -q "^-Xmx${HEAP}$" "$JVM"; then
+  sed -i -E "s/^-Xms[0-9]+[gGmM]$/-Xms${HEAP}/; s/^-Xmx[0-9]+[gGmM]$/-Xmx${HEAP}/" "$JVM"
+  systemctl restart wazuh-indexer
+  echo "[wazuh] Indexer heap set to ${HEAP}."
+fi
+if [ "$restart_mgr" = 1 ]; then
+  systemctl stop wazuh-manager
+  rm -rf /var/ossec/queue/vd /var/ossec/tmp/vd_*
+  systemctl start wazuh-manager
+fi
+# 3) Hand freed blocks back to the virtual disk so the host file can shrink.
+fstrim -av 2>/dev/null || true
+
 echo "[wazuh] Service status:"
 for s in wazuh-manager wazuh-indexer wazuh-dashboard; do
   printf '  %-16s %s\n' "$s" "$(systemctl is-active "$s" || true)"

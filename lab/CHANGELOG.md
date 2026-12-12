@@ -49,6 +49,27 @@ What was built, and every deviation from `HOME_SOC_LAB_SPEC.md`.
 - Vagrant's VMware provider needs each VM's NAT adapter (VMnet8) to SSH/WinRM into it, so NAT stays connected instead of being disabled after install. That's harmless for wazuh; Kali's isolation is handled in Phase 5.
 - The provisioners are named `step1`, `step2`, … per VM (`vagrant provision dc01 --provision-with step2`).
 
+## 2026-12-12: Laptop-friendly resize (the owner asked: less disk, no freezing)
+
+### Why
+- The Wazuh VM had grown to **58 GB** on the host: 48 GB of disk files with only 8–17 GB in use inside, plus an 8 GB `.vmem` file. The laptop froze while running Wazuh and Claude Code together.
+
+### Changes
+| Change | Effect |
+|---|---|
+| VM resources lowered: wazuh 8→**4 GB / 4→2 vCPU**; dc01 4→3 GB; web01 2→1 GB; kali 3→2 GB; ws01 stays 4 GB (Windows 11 minimum) | All 5 at once = 14 GB / 9 vCPU instead of 21 GB / 11 |
+| Wazuh indexer Java heap capped at **1 GB** (`/etc/wazuh-indexer/jvm.options`) | Fits in 4 GB of RAM |
+| Wazuh **vulnerability detection disabled** (`<vulnerability-detection><enabled>no`) | Stops a ~10 GB feed that keeps refreshing. No lab scenario uses it; log-based alerting is unaffected. |
+| `mainMem.useNamedFile = "FALSE"` for every VM | No `.vmem` file the size of the VM's RAM on C: |
+| Wazuh disk: zero-filled free space, then `vmware-vdiskmanager -r disk-cl1.vmdk -t 0 wazuh-disk.vmdk` | **48 GB → 5.9 GB.** The VM is no longer a linked clone of the bento box (the guest disk has no TRIM support, so a linked clone can't be compacted). |
+| Snapshot `clean` taken after verification | `vagrant snapshot restore wazuh clean` |
+
+### Verified after the resize
+- All Wazuh services are active; RAM 4 GB, 2 vCPU; cluster green; no index write blocks; the dashboard returns HTTP 200 from the host.
+
+### Tried and dropped
+- A Vagrant trigger to set `vmware-vmx.exe` to below-normal CPU priority. Windows denies it ("Access is denied"), because VMware starts VM processes through its elevated service. It's removed rather than left half-working.
+
 ## Phase 2 prep (domain controller), not yet run
 - `new_env.ps1` generates `lab/.env` (git-ignored) with every lab password: 15 users with unique weak passwords; `jlee` = the spray password.
 - `provision/dc01/01_promote_dc.ps1` → reboot → `02_configure_domain.ps1` (DNS on the lab NIC only, users, Helpdesk group, "MiniSOC Audit Policy" GPO) → `provision/common/install_wazuh_agent.ps1`.

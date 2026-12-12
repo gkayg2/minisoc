@@ -9,11 +9,19 @@ An isolated virtual lab that generates real attack telemetry. You investigate it
 
 | VM | Hostname | IP | OS | RAM / vCPU | Role | Status |
 |---|---|---|---|---|---|---|
-| SIEM | `wazuh` | 192.168.60.10 | Ubuntu 24.04 | 8 GB / 4 | Wazuh all-in-one | Phase 1 |
-| Domain controller | `dc01` | 192.168.60.20 | Windows Server 2022 eval | 4 GB / 2 | AD `lab.local`, DNS | Phase 2 |
+| SIEM | `wazuh` | 192.168.60.10 | Ubuntu 24.04 | 4 GB / 2 | Wazuh all-in-one | ✅ built |
+| Domain controller | `dc01` | 192.168.60.20 | Windows Server 2022 eval | 3 GB / 2 | AD `lab.local`, DNS | Phase 2 |
 | Workstation | `ws01` | 192.168.60.30 | Windows 11 Enterprise eval | 4 GB / 2 | Victim, Sysmon | Phase 3 |
-| Linux server | `web01` | 192.168.60.40 | Ubuntu 24.04 | 2 GB / 1 | SSH, Apache, DVWA | Phase 4 |
-| Attacker | `kali` | 192.168.60.50 | Kali rolling | 3 GB / 2 | Attack tools | Phase 5 |
+| Linux server | `web01` | 192.168.60.40 | Ubuntu 24.04 | 1 GB / 1 | SSH, Apache, DVWA | Phase 4 |
+| Attacker | `kali` | 192.168.60.50 | Kali rolling | 2 GB / 2 | Attack tools | Phase 5 |
+
+Resources are deliberately small so the laptop stays usable. **Only start the VMs a scenario needs.** For example, the web attacks need just `wazuh web01 kali` (7 GB).
+
+| Scenario set | Start | RAM |
+|---|---|---|
+| Web recon / SQLi / SSH brute force | `vagrant up wazuh web01 kali` | 7 GB |
+| Password spray | `vagrant up wazuh dc01 kali` | 9 GB |
+| Endpoint (PowerShell, new admin, log clear) | `vagrant up wazuh dc01 ws01` | 11 GB |
 
 ## Network isolation
 
@@ -53,9 +61,14 @@ vagrant snapshot restore wazuh clean   # roll back to the clean state (e.g. afte
 
 Roll back the victims (`dc01`, `ws01`, `web01`) after each attack round, so every scenario starts from known-good logs.
 
+**Before shutting Windows down, run `vagrant halt`.** Powering off with VMs running is like pulling their plug. It already corrupted Wazuh's database download once.
+
+If `vagrant` isn't recognized, reboot once after installing it, or use `& "C:\Program Files\Vagrant\bin\vagrant.exe"`.
+
 ## Wazuh
 
-- Dashboard: **https://192.168.60.10**. Your browser warns about the self-signed certificate the first time; that's expected.
+- Dashboard: **https://192.168.60.10**. Your browser warns about the self-signed certificate the first time; that's expected. After `vagrant up wazuh`, give it 2–3 minutes before the page loads.
+- Vulnerability detection is **off** to save ~10 GB of disk (no scenario uses it). To turn it on, set `<enabled>yes</enabled>` in the `<vulnerability-detection>` block of `/var/ossec/etc/ossec.conf`, then `sudo systemctl restart wazuh-manager`.
 - Username: `admin`. All generated passwords are in **`lab/.secrets/wazuh-passwords.txt`**. That folder is git-ignored; never commit it.
 
 ## Optional future additions
