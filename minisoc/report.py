@@ -76,9 +76,13 @@ def _entity(alert: Alert, assets: dict) -> str:
     for k, v in alert.entity.items():
         label = f"{k}={v}"
         a = assets.get(str(v))
-        if a:
+        # assets entries should be {"hostname": ..., optional "owner"/"role"}.
+        # Tolerate a bare string or a malformed entry instead of crashing the report.
+        if isinstance(a, dict) and a.get("hostname"):
             extra = a["hostname"] + (f", {a['owner']}" if a.get("owner") else "")
             label += f" ({extra})"
+        elif isinstance(a, str) and a:
+            label += f" ({a})"
         parts.append(label)
     return ", ".join(parts)
 

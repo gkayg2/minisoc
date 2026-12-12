@@ -24,7 +24,7 @@ VMS = {
     provision: [{ path: "provision/wazuh/install_wazuh.sh" }], autostart: true,
   },
   "dc01" => {
-    box: "gusztavvargadr/windows-server-2022-standard", box_version: "2607.0.0",
+    box: "gusztavvargadr/windows-server-2022-standard", box_version: "2601.0.0",
     ip: "#{LAB_NET}.20", mem: 3072, cpus: 2, windows: true,
     provision: [
       { path: "provision/dc01/01_promote_dc.ps1", reboot: true },
@@ -34,7 +34,7 @@ VMS = {
     autostart: false, # start explicitly: vagrant up dc01
   },
   "ws01" => {
-    box: "gusztavvargadr/windows-11", box_version: "2607.1.0",
+    box: "gusztavvargadr/windows-11-22h2-enterprise", box_version: "2511.0.0",
     ip: "#{LAB_NET}.30", mem: 4096, cpus: 2, windows: true,
     provision: [
       { path: "provision/ws01/01_join_domain.ps1", reboot: true },

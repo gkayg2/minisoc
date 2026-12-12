@@ -70,7 +70,31 @@ What was built, and every deviation from `HOME_SOC_LAB_SPEC.md`.
 ### Tried and dropped
 - A Vagrant trigger to set `vmware-vmx.exe` to below-normal CPU priority. Windows denies it ("Access is denied"), because VMware starts VM processes through its elevated service. It's removed rather than left half-working.
 
-## Phase 2 prep (domain controller), not yet run
+## 2026-12-12: Phases 4-5 built; first attack round (web scenarios)
+
+### Built and verified
+- **web01** (Ubuntu): SSH (password login for `labuser` only), Apache, DVWA, rsyslog, Wazuh agent with Apache log collection. Active in Wazuh as 192.168.60.40. `clean` snapshot taken.
+- **kali** (attacker): all tools present (nmap, nikto, gobuster, hydra, sqlmap, netexec). `clean` snapshot taken.
+- All attack + collection + runner scripts, the report template, and `attacks/README.md`.
+
+### Kali networking + isolation (real fixes)
+- Kali uses **NetworkManager**, so Vagrant's `private_network` never configured eth1 (it sat doing DHCP on a host-only net with no DHCP server). `provision/kali/02_lab_nic.sh` pins eth1 to 192.168.60.50 statically via nmcli.
+- `provision/kali/03_isolate.sh`: an iptables egress lock (systemd-persisted) that allows only the lab (192.168.60.0/24) and the NAT management subnet (for `vagrant ssh`), blocking the home network and the internet. **Verified:** from kali, web01:80 and wazuh:443 reachable; 8.8.8.8 and ping 1.1.1.1 blocked; `vagrant ssh` still works. The explicit router-IP proof is `attacks/check_isolation.sh`.
+
+### First attack round: scenarios 01-03 (wazuh + web01 + kali)
+- Web recon, SQL injection, SSH brute-force-then-success all ran from kali and were caught by **both** MiniSOC and Wazuh. Results table in `attacks/README.md`.
+- MiniSOC fired MS-001, MS-002, MS-003, MS-004 and **MS-005 (critical)** — 5 alerts over 11,986 parsed events.
+
+### MiniSOC fix (real lab log exposed it)
+- The collector wrote `assets.json` as `{ip: "hostname"}`, but MiniSOC's report expects `{ip: {hostname, role}}` (see `minisoc/simulate.py`). The report step crashed with `TypeError: string indices must be integers`. Fixed the collector to emit the documented format; MiniSOC core unchanged. Added a regression test (`tests/test_report_assets.py`).
+
+### Box version fixes
+- The pinned `gusztavvargadr/windows-server-2022-standard` 2607.0.0 and `gusztavvargadr/windows-11` boxes had **no downloadable vmware_desktop file (404)**. Switched to Server **2601.0.0** and **`gusztavvargadr/windows-11-22h2-enterprise` 2511.0.0**, both verified downloadable. (Enterprise also matches the spec's "Windows 10 or 11 Enterprise eval".)
+
+### Still to run
+- dc01 (building), ws01, then scenarios 04 (spray) and 05 (endpoint).
+
+## Phase 2 prep (domain controller)
 - `new_env.ps1` generates `lab/.env` (git-ignored) with every lab password: 15 users with unique weak passwords; `jlee` = the spray password.
 - `provision/dc01/01_promote_dc.ps1` → reboot → `02_configure_domain.ps1` (DNS on the lab NIC only, users, Helpdesk group, "MiniSOC Audit Policy" GPO) → `provision/common/install_wazuh_agent.ps1`.
 

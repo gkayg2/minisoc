@@ -47,10 +47,14 @@ foreach ($vm in 'dc01','ws01') {
 Get-ChildItem "$collectDir\*.jsonl" -ErrorAction SilentlyContinue |
   Move-Item -Destination $dest -Force
 
-# --- assets.json: hostnames for the MiniSOC report ---
+# --- assets.json: IP -> {hostname, role} so the MiniSOC report labels IPs ---
+# (format must match minisoc/simulate.py: a dict of objects, not plain strings)
 @{
-  '192.168.60.10' = 'wazuh'; '192.168.60.20' = 'dc01'; '192.168.60.30' = 'ws01'
-  '192.168.60.40' = 'web01'; '192.168.60.50' = 'kali (attacker)'
+  '192.168.60.10' = @{ hostname = 'wazuh'; role = 'SIEM (Wazuh)' }
+  '192.168.60.20' = @{ hostname = 'dc01';  role = 'Domain controller' }
+  '192.168.60.30' = @{ hostname = 'ws01';  role = 'Workstation' }
+  '192.168.60.40' = @{ hostname = 'web01'; role = 'Web server (Ubuntu)' }
+  '192.168.60.50' = @{ hostname = 'kali';  role = 'Attacker' }
 } | ConvertTo-Json | Set-Content (Join-Path $dest 'assets.json') -Encoding utf8
 
 Pop-Location
