@@ -51,7 +51,12 @@ VMS = {
   "kali" => {
     box: "kalilinux/rolling", box_version: "2026.2.0",
     ip: "#{LAB_NET}.50", mem: 2048, cpus: 2,
-    provision: [{ path: "provision/kali/setup_kali.sh" }], autostart: false,
+    provision: [
+      { path: "provision/kali/02_lab_nic.sh" },
+      { path: "provision/kali/setup_kali.sh" },
+      { path: "provision/kali/03_isolate.sh" },   # last: needs internet above it
+    ],
+    autostart: false,
   },
 }
 
