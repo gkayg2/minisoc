@@ -1,0 +1,78 @@
+# -*- mode: ruby -*-
+# MiniSOC home SOC lab: VMware Workstation Pro + Vagrant (vagrant-vmware-desktop).
+#
+# All VMs share the isolated host-only network VMnet2, 192.168.60.0/24 (the host is .1).
+# Vagrant also gives each VM a NAT adapter (VMnet8) so it can SSH/WinRM into it and
+# the VM can download packages. See README.md, "Network isolation".
+#
+#   vagrant up wazuh        # start one VM (the first run builds and provisions it)
+#   vagrant status
+#   vagrant halt            # stop everything
+#
+# Only wazuh starts on a bare `vagrant up` for now. Each other VM is enabled as its
+# build phase is completed.
+
+LAB_NET = "192.168.60"
+
+VMS = {
+  "wazuh" => {
+    box: "bento/ubuntu-24.04", box_version: "202510.26.0",
+    ip: "#{LAB_NET}.10", mem: 8192, cpus: 4,
+    provision: [{ path: "provision/wazuh/install_wazuh.sh" }], autostart: true,
+  },
+  "dc01" => {
+    box: "gusztavvargadr/windows-server-2022-standard", box_version: "2607.0.0",
+    ip: "#{LAB_NET}.20", mem: 4096, cpus: 2, windows: true,
+    provision: [
+      { path: "provision/dc01/01_promote_dc.ps1", reboot: true },
+      { path: "provision/dc01/02_configure_domain.ps1" },
+      { path: "provision/common/install_wazuh_agent.ps1" },
+    ],
+    autostart: false, # start explicitly: vagrant up dc01
+  },
+  "ws01" => {
+    box: "gusztavvargadr/windows-11", box_version: "2607.1.0",
+    ip: "#{LAB_NET}.30", mem: 4096, cpus: 2, windows: true,
+    provision: nil, autostart: false, # Phase 3
+  },
+  "web01" => {
+    box: "bento/ubuntu-24.04", box_version: "202510.26.0",
+    ip: "#{LAB_NET}.40", mem: 2048, cpus: 1,
+    provision: nil, autostart: false, # Phase 4
+  },
+  "kali" => {
+    box: "kalilinux/rolling", box_version: "2026.2.0",
+    ip: "#{LAB_NET}.50", mem: 3072, cpus: 2,
+    provision: nil, autostart: false, # Phase 5
+  },
+}
+
+Vagrant.configure("2") do |config|
+  config.vm.box_architecture = "amd64"
+
+  VMS.each do |name, spec|
+    config.vm.define name, autostart: spec[:autostart] do |node|
+      node.vm.box         = spec[:box]
+      node.vm.box_version = spec[:box_version]
+      node.vm.hostname    = name
+      node.vm.network "private_network", ip: spec[:ip], netmask: "255.255.255.0"
+
+      if spec[:windows]
+        node.vm.communicator = "winrm"
+        node.vm.boot_timeout = 900
+      end
+
+      node.vm.provider "vmware_desktop" do |v|
+        v.gui = false
+        v.vmx["displayName"] = "minisoc-#{name}"
+        v.vmx["memsize"]     = spec[:mem].to_s
+        v.vmx["numvcpus"]    = spec[:cpus].to_s
+      end
+
+      (spec[:provision] || []).each_with_index do |p, i|
+        node.vm.provision "step#{i + 1}", type: "shell", path: p[:path],
+                          args: p[:args], reboot: p.fetch(:reboot, false)
+      end
+    end
+  end
+end

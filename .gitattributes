@@ -1,0 +1,8 @@
+# Shell scripts run inside Linux VMs and break with Windows (CRLF) line endings.
+*.sh        text eol=lf
+*.conf      text eol=lf
+*.yml       text eol=lf
+Vagrantfile text eol=lf
+# PowerShell runs on Windows.
+*.ps1       text eol=crlf
+*.png       binary

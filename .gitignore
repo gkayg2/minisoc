@@ -12,3 +12,4 @@ lab/.env
 lab/**/*.secret
 lab/.vagrant/
 .vagrant/
+lab/.secrets/
