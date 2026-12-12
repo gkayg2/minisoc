@@ -1,0 +1,42 @@
+# Covering tracks and command-and-control.
+
+id: MS-013
+title: Security Audit Log Cleared
+type: match
+severity: high
+description: >
+  The Windows Security log was wiped (Event 1102). Almost never legitimate
+  outside a lab; attackers do it to destroy evidence. Pull logs from your
+  SIEM copy, since the local copy is gone.
+mitre:
+  tactic: Defense Evasion
+  technique: T1070.001
+  name: "Indicator Removal: Clear Windows Event Logs"
+filter:
+  source: windows
+  event_id: 1102
+group_by: [host]
+
+---
+id: MS-014
+title: Possible C2 Beaconing
+type: beacon
+severity: high
+description: >
+  An internal host connected to the same external IP and port at near-
+  constant intervals for a long period. Malware "implants" check in with
+  their command-and-control server on a timer like this.
+mitre:
+  tactic: Command and Control
+  technique: T1071.001
+  name: "Application Layer Protocol: Web Protocols"
+filter:
+  action: connection
+group_by: [src_ip, dst_ip, dst_port]
+min_connections: 30
+max_jitter: 0.15        # stdev/mean of gaps; 0 = perfect clockwork
+min_interval: 10s
+# Tuning: known-good periodic traffic would otherwise be false positives.
+exclude:
+  - dst_port: [53, 123]                                       # DNS, NTP
+  - dst_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]  # internal (e.g. monitoring agents)

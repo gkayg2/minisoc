@@ -1,0 +1,58 @@
+# Account creation and privilege changes (Windows Security log).
+
+id: MS-010
+title: User Account Created
+type: match
+severity: low
+description: >
+  A new user account was created (Event 4720). Usually legitimate IT work,
+  so low severity alone, but worth correlating with other activity (MS-012).
+mitre:
+  tactic: Persistence
+  technique: T1136.002
+  name: "Create Account: Domain Account"
+filter:
+  source: windows
+  event_id: 4720
+group_by: [host, target_user]
+
+---
+id: MS-011
+title: Member Added to Privileged Group
+type: match
+severity: high
+description: >
+  An account was added to Administrators / Domain Admins / Enterprise Admins.
+  Every one of these should map to an approved change ticket.
+mitre:
+  tactic: Privilege Escalation
+  technique: T1098
+  name: Account Manipulation
+filter:
+  source: windows
+  event_id: [4728, 4732]
+  group: [Administrators, Domain Admins, Enterprise Admins, Schema Admins]
+group_by: [host, target_user]
+
+---
+id: MS-012
+title: Newly Created Account Granted Admin Rights
+type: sequence
+severity: critical
+description: >
+  The same account was created and then added to a privileged group within
+  an hour. A classic attacker persistence move: make a backdoor admin.
+mitre:
+  tactic: Persistence
+  technique: T1136.002
+  name: "Create Account -> Account Manipulation (T1098)"
+group_by: [target_user]
+window: 1h
+steps:
+  - name: account created
+    filter: {source: windows, event_id: 4720}
+  - name: added to admin group
+    filter:
+      source: windows
+      event_id: [4728, 4732]
+      group: [Administrators, Domain Admins, Enterprise Admins, Schema Admins]

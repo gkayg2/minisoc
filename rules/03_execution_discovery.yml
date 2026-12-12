@@ -1,0 +1,61 @@
+# Endpoint rules built on Sysmon Event ID 1 (process creation).
+
+id: MS-007
+title: Encoded or Obfuscated PowerShell
+type: match
+severity: high
+description: >
+  PowerShell launched with a Base64-encoded command or an in-memory decode.
+  Admins rarely need this; malware loaders use it constantly to hide their
+  payload from casual inspection. Decode the Base64 to see what it ran.
+mitre:
+  tactic: Execution
+  technique: T1059.001
+  name: "Command and Scripting Interpreter: PowerShell"
+filter:
+  action: process_create
+  process: [powershell.exe, pwsh.exe]
+  command_line|regex:
+    - "\\s-e(nc|ncodedcommand)?\\s+[A-Za-z0-9+/=]{20,}"
+    - "frombase64string"
+    - "iex\\s*\\(\\s*new-object\\s+net\\.webclient"
+group_by: [host]
+
+---
+id: MS-008
+title: Office Application Spawned a Shell
+type: match
+severity: high
+description: >
+  Word, Excel, PowerPoint or Outlook started a command interpreter or script
+  host. This is the classic sign of a malicious macro in a phishing attachment.
+mitre:
+  tactic: Initial Access
+  technique: T1566.001
+  name: "Phishing: Spearphishing Attachment"
+filter:
+  action: process_create
+  parent_process: [winword.exe, excel.exe, powerpnt.exe, outlook.exe]
+  process: [cmd.exe, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe, regsvr32.exe]
+group_by: [host]
+
+---
+id: MS-009
+title: Burst of Discovery Commands
+type: threshold
+severity: medium
+description: >
+  Several different reconnaissance utilities ran on one host within minutes.
+  Right after gaining access, attackers ask "who am I, what domain is this,
+  who are the admins?" Any single command is normal; the cluster is not.
+mitre:
+  tactic: Discovery
+  technique: T1087.002
+  name: "Account Discovery: Domain Account"
+filter:
+  action: process_create
+  process: [whoami.exe, net.exe, net1.exe, nltest.exe, systeminfo.exe, quser.exe, dsquery.exe, adfind.exe]
+group_by: [host]
+distinct: process
+threshold: 3
+window: 10m

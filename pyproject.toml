@@ -1,0 +1,13 @@
+[project]
+name = "minisoc"
+version = "1.0.0"
+description = "A lightweight SIEM-style detection pipeline: log parsing, ATT&CK-mapped rules, alerting and reporting"
+requires-python = ">=3.10"
+dependencies = ["pyyaml>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

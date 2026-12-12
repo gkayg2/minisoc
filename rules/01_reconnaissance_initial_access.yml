@@ -1,0 +1,62 @@
+# Rules for the web server: scanning and exploitation attempts.
+# Each YAML document (separated by ---) is one rule.
+
+id: MS-001
+title: Web Directory Brute Force / Scanning
+type: threshold
+severity: medium
+description: >
+  A single IP produced many HTTP 404 responses in a short time. Legit users
+  rarely hit dozens of missing pages; tools like gobuster, dirb and Nikto do.
+mitre:
+  tactic: Reconnaissance
+  technique: T1595.003
+  name: "Active Scanning: Wordlist Scanning"
+filter:
+  source: web
+  status_code: 404
+group_by: [src_ip]
+threshold: 20
+window: 5m
+
+---
+id: MS-002
+title: Known Offensive Tool User-Agent
+type: match
+severity: medium
+description: >
+  The HTTP User-Agent string identifies a common attack/scanning tool.
+  Easy for attackers to change, so a hit means a careless (or noisy) attacker.
+mitre:
+  tactic: Reconnaissance
+  technique: T1595.002
+  name: "Active Scanning: Vulnerability Scanning"
+filter:
+  source: web
+  user_agent|contains_any: [nikto, sqlmap, nmap, gobuster, dirbuster, masscan, zgrab, wpscan, nuclei]
+group_by: [src_ip]
+suppress: 30m
+
+---
+id: MS-003
+title: SQL Injection Attempt
+type: match
+severity: high
+description: >
+  The requested URL contains SQL injection syntax (tautologies like OR 1=1,
+  UNION SELECT, comment sequences, time-based payloads).
+mitre:
+  tactic: Initial Access
+  technique: T1190
+  name: Exploit Public-Facing Application
+filter:
+  source: web
+  url_decoded|regex:                     # decoded by the parser: %27 -> '
+    - "'\\s*(or|and)\\s*'?\\w*'?\\s*=\\s*'?\\w*"   # ' OR '1'='1
+    - "\\b(or|and)\\s+\\d+\\s*=\\s*\\d+"           # OR 1=1
+    - "union\\s+(all\\s+)?select"                  # UNION SELECT
+    - "\\b(sleep|benchmark|pg_sleep)\\s*\\(|waitfor\\s+delay"  # time-based blind
+    - "information_schema"
+    - "=\\s*\\d*'\\s*$"                            # value ending in a lone quote: id=12'
+group_by: [src_ip]
+suppress: 30m
