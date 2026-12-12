@@ -46,7 +46,12 @@ mitre:
   tactic: Persistence
   technique: T1136.002
   name: "Create Account -> Account Manipulation (T1098)"
-group_by: [target_user]
+# Correlate by account_key (the account's SID when present, else its name): real
+# Windows 4732 events on a workstation carry the member only as a SID, so matching
+# create->admin by username alone misses the backdoor. The parser sets account_key
+# from TargetSid (4720) and MemberSid (4732); it falls back to the name for domain
+# events that use a DN and for simulated data.
+group_by: [account_key]
 window: 1h
 steps:
   - name: account created

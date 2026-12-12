@@ -26,10 +26,15 @@ VMS = {
   "dc01" => {
     box: "gusztavvargadr/windows-server-2022-standard", box_version: "2601.0.0",
     ip: "#{LAB_NET}.20", mem: 3072, cpus: 2, windows: true,
+    # dc01: Vagrant only sets the NIC and stages a boot-time SYSTEM state machine
+    # (01_promote_dc.ps1 -> dc_setup.ps1). That task promotes the DC, reboots, then
+    # configures the domain and installs the Wazuh agent. Promotion is kept OUT of
+    # `vagrant up` on purpose: it kills the WinRM shell, and a disconnect during up
+    # makes the VMware provider delete the VM. So a plain `vagrant up dc01` returns
+    # cleanly and dc01 finishes itself ~10-15 min later (watch lab\.collect\).
     provision: [
-      { path: "provision/dc01/01_promote_dc.ps1", reboot: true },
-      { path: "provision/dc01/02_configure_domain.ps1" },
-      { path: "provision/common/install_wazuh_agent.ps1" },
+      { path: "provision/common/set_win_lab_nic.ps1", args: "192.168.60.20" },
+      { path: "provision/dc01/01_promote_dc.ps1" },
     ],
     autostart: false, # start explicitly: vagrant up dc01
   },
@@ -37,6 +42,7 @@ VMS = {
     box: "gusztavvargadr/windows-11-22h2-enterprise", box_version: "2511.0.0",
     ip: "#{LAB_NET}.30", mem: 4096, cpus: 2, windows: true,
     provision: [
+      { path: "provision/common/set_win_lab_nic.ps1", args: "192.168.60.30" },
       { path: "provision/ws01/01_join_domain.ps1", reboot: true },
       { path: "provision/ws01/02_sysmon_audit.ps1" },
       { path: "provision/common/install_wazuh_agent.ps1", args: "-Sysmon" },
@@ -73,6 +79,15 @@ Vagrant.configure("2") do |config|
       if spec[:windows]
         node.vm.communicator = "winrm"
         node.vm.boot_timeout = 900
+        # gusztavvargadr boxes default to WinRM Basic auth, which only works for LOCAL
+        # accounts. After dc01 is promoted the 'vagrant' account becomes a DOMAIN
+        # account, so Basic auth fails and `vagrant up` hangs reconnecting. Negotiate
+        # auth works for both local and domain accounts, so use it on every Windows VM.
+        # Negotiate works for the local 'vagrant' account used during provisioning.
+        # (dc01 never needs post-promotion WinRM: it configures itself in-guest.)
+        node.winrm.transport = :negotiate
+        node.winrm.username  = "vagrant"
+        node.winrm.password  = "vagrant"
       end
 
       node.vm.provider "vmware_desktop" do |v|
@@ -93,6 +108,18 @@ Vagrant.configure("2") do |config|
       if spec[:windows]
         node.vm.provision "collect", type: "shell", run: "never",
                           path: "provision/common/collect_windows.ps1"
+      end
+
+      # On-demand endpoint attack (ws01 only, elevated via WinRM). Two phases so the
+      # log collection in between lets MiniSOC see the account events before the wipe:
+      #   vagrant provision ws01 --provision-with attack       # discovery/encoded/admin
+      #   ...collect logs + run MiniSOC...
+      #   vagrant provision ws01 --provision-with attackclear  # wipe Security log (MS-013)
+      if name == "ws01"
+        node.vm.provision "attack", type: "shell", run: "never",
+                          path: "attacks/05_endpoint.ps1"
+        node.vm.provision "attackclear", type: "shell", run: "never",
+                          path: "attacks/05_endpoint.ps1", args: "-ClearLog"
       end
     end
   end

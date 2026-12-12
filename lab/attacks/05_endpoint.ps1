@@ -9,11 +9,22 @@
   Uses only built-in Windows tools and a throwaway local account. Nothing leaves ws01.
   It REFUSES to run anywhere but the ws01 lab VM.
 #>
+param([switch]$ClearLog)   # -ClearLog = run ONLY the Security-log wipe (MS-013)
 $ErrorActionPreference = 'Continue'
 if (-not (Get-NetIPAddress -IPAddress '192.168.60.30' -ErrorAction SilentlyContinue)) {
   Write-Error "REFUSING: this is not the ws01 lab VM (192.168.60.30)."; exit 2
 }
 function Banner($t) { Write-Host "`n=== $t ===  $(Get-Date -Format 'u')" }
+
+# The log wipe is a SEPARATE phase on purpose: collect logs after the activity below
+# (so MiniSOC sees the 4720/4732 account events) BEFORE clearing. Wazuh already has
+# them via real-time forwarding, so the clear is what the 1102 detection (MS-013) needs.
+if ($ClearLog) {
+  Banner "Clear the Security event log (MS-013, T1070.001)"
+  wevtutil cl Security      # logs 1102 as the first event of the freshly-emptied log
+  Write-Host "  Security log cleared. Collect again to show MiniSOC the 1102 (MS-013)."
+  exit 0
+}
 
 Banner "Discovery burst (MS-009)"
 whoami /all | Out-Null
@@ -36,8 +47,6 @@ net user $u $p /add        # 4720 account created
 net localgroup Administrators $u /add   # 4732 added to local Administrators
 Write-Host "  created $u and added to local Administrators"
 
-Banner "Clear the Security event log (MS-013)"
-wevtutil cl Security      # logs 1102 as the LAST Security event before it empties
-
-Write-Host "`nDone. Pull logs with collect_logs.ps1, then run_minisoc.ps1."
+Write-Host "`nActivity done (discovery, encoded PS, backdoor admin)."
+Write-Host "Next: collect logs + run MiniSOC, THEN run again with -ClearLog for MS-013."
 Write-Host "Reset ws01 afterwards: vagrant snapshot restore ws01 clean"

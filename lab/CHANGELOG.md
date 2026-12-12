@@ -101,3 +101,49 @@ What was built, and every deviation from `HOME_SOC_LAB_SPEC.md`.
 ### Notes
 - The spec says MiniSOC has 24 tests. This copy has 23, and all of them pass. To look into later.
 - The existing VirtualBox VMs (kali-linux-2025.2, Metatwo, Metasploitable3) are untouched and not part of this lab.
+
+## 2026-12-12: Phase 2 + 3 (domain controller, workstation, AD/endpoint attacks)
+
+### dc01 (domain controller) — the hard part, now reproducible
+- Promoting a box to a DC **destroys the local `vagrant` account Vagrant logs in with**, and
+  the reboot promotion needs drops Vagrant's WinRM mid-run — and a disconnect during `vagrant up`
+  makes the VMware provider **delete the half-built VM**. So promotion is kept OUT of `vagrant up`.
+- New flow: `vagrant up dc01` only sets the NIC and **stages a boot-time SYSTEM scheduled task**
+  (`01_promote_dc.ps1` → `dc_setup.ps1`). That task, as SYSTEM with no host→DC auth, runs a small
+  state machine: not-a-DC → install AD DS + create forest `lab.local` → reboot; is-a-DC → configure
+  domain + install Wazuh agent → write a ready marker → remove itself. A plain `vagrant up dc01`
+  now builds a fully configured DC unattended (~10-15 min); progress shows in `lab\.collect\`.
+- `02_configure_domain.ps1` made idempotent (AD's `-Filter` index lags right after promotion, so
+  "create and tolerate already-exists" instead of "check then create"). 15 users + Helpdesk group +
+  "MiniSOC Audit Policy" GPO (Logon success+failure, Process Creation, Account Management,
+  ScriptBlockLogging). Verified: dc01 Active in Wazuh; audit policy effective.
+
+### ws01 (workstation)
+- Domain-joins `lab.local` (keeps its local account, so the standard Vagrant reboot/reconnect works),
+  Sysmon (olafhartong balanced config), Wazuh agent with the Sysmon channel. Active in Wazuh.
+- **Disabled guest sleep** (`02_sysmon_audit.ps1`): an idle Windows 11 guest sleeps and shows as
+  "suspended" to VMware, which was breaking log collection and attack runs.
+
+### Windows log collection (dc01 + ws01)
+- Can't go through Vagrant: a DC has no local account for it, and the NAT-forwarded WinRM port
+  breaks after a VM suspend/resume. `collect_logs.ps1` now runs the exporter over WinRM **straight
+  to each host's lab IP** (dc01 = domain account, ws01 = local). Needs the lab IPs in the host's
+  WinRM TrustedHosts — one-time `lab\setup_dc_access.ps1` (self-elevating, reversible).
+- Fixed a BOM bug: PowerShell 5.1 `-Encoding utf8` writes a BOM that crashes Python's `json.loads`
+  on `assets.json` and the log parsers. Collector now writes UTF-8 **without** BOM.
+
+### Attacks 04-05 — both engines caught everything (table in attacks/README.md)
+- **04 Password spray** (kali → dc01): 14 fails + 1 success (jlee). MiniSOC MS-006; Wazuh 60204
+  "Multiple Windows Logon Failures" (lvl10).
+- **05 Endpoint** (ws01): discovery, encoded PowerShell, backdoor local admin, Security-log wipe.
+  Run in two phases (activity → collect → clear → collect) so MiniSOC sees the account events
+  before the wipe destroys them locally — the lab's argument for real-time forwarding.
+  MiniSOC MS-007/009/010/011/012/013; Wazuh 92057 (base64 PS), 92031/92039 (discovery),
+  60109 + 60154 (account→admin), 63103 (audit log cleared).
+
+### MiniSOC fix: MS-012 correlate backdoor admin by SID (real telemetry exposed it)
+- Real Windows 4732 "added to Administrators" on a workstation records the member as a **SID**
+  (`MemberName` = `-`), not a name, so MS-012's create→admin correlation missed the backdoor.
+  Fixed: the parser sets an `account_key` (4720 `TargetSid` ↔ 4732 `MemberSid`, falling back to
+  the name for domain-DN/simulated events) and MS-012 correlates on it. Regression test added;
+  28 tests pass.

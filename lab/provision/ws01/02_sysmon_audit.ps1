@@ -4,6 +4,13 @@ $ProgressPreference = 'SilentlyContinue'
 $dir = 'C:\lab\sysmon'
 New-Item -ItemType Directory -Force $dir | Out-Null
 
+# Stop the VM from going to sleep when idle. A sleeping guest looks "suspended" to
+# VMware, which breaks log collection and attack runs against this host.
+powercfg /change standby-timeout-ac 0 | Out-Null
+powercfg /change standby-timeout-dc 0 | Out-Null
+powercfg /change hibernate-timeout-ac 0 | Out-Null
+powercfg /change monitor-timeout-ac 0 | Out-Null
+
 if (-not (Get-Service Sysmon64 -ErrorAction SilentlyContinue)) {
   Write-Host "[ws01] Downloading Sysmon (download.sysinternals.com)..."
   Invoke-WebRequest 'https://download.sysinternals.com/files/Sysmon.zip' -OutFile "$dir\Sysmon.zip"

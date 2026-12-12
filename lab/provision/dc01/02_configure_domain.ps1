@@ -1,7 +1,7 @@
 # Phase 2, step 2: DNS clean-up, test users, and the audit-policy GPO.
 # Safe to re-run: existing users, OUs and GPOs are left as they are.
 $ErrorActionPreference = 'Stop'
-. C:\vagrant\provision\common\Read-LabEnv.ps1
+. "$PSScriptRoot\..\common\Read-LabEnv.ps1"   # works from C:\vagrant or the staged C:\lab copy
 Import-Module ActiveDirectory, GroupPolicy, DnsServer
 
 # --- Wait for AD Web Services after the reboot ---
@@ -30,23 +30,33 @@ Get-DnsServerResourceRecord -ZoneName $dom.DNSRoot -RRType A -ErrorAction Silent
 ipconfig /registerdns | Out-Null
 
 # --- Users ---
-$ou = "OU=LabUsers,$dn"
-if (-not (Get-ADOrganizationalUnit -Filter "Name -eq 'LabUsers'")) {
-  New-ADOrganizationalUnit -Name LabUsers -Path $dn -ProtectedFromAccidentalDeletion $false
+# Right after promotion the AD -Filter index lags, so "exists" checks can miss objects
+# that are really there. We create unconditionally and treat an "already exists" error
+# as success, which is both correct and idempotent on re-runs.
+function Test-AlreadyExists($err) {
+  $m = "$($err.Exception.Message)"
+  return ($m -match 'already (exists|in use)' -or $m -match 'specified (account|group) already')
 }
+$ou = "OU=LabUsers,$dn"
+try { New-ADOrganizationalUnit -Name LabUsers -Path $dn -ProtectedFromAccidentalDeletion $false -ErrorAction Stop }
+catch { if (-not (Test-AlreadyExists $_)) { throw } }
+
 function New-LabUser($sam, $pw, $desc) {
-  if (Get-ADUser -Filter "SamAccountName -eq '$sam'") { return }
-  New-ADUser -Name $sam -SamAccountName $sam -UserPrincipalName "$sam@$($dom.DNSRoot)" `
-    -Path $ou -Description $desc -Enabled $true -PasswordNeverExpires $true `
-    -AccountPassword (ConvertTo-SecureString $pw -AsPlainText -Force)
-  Write-Host "[dc01] Created user $sam"
+  try {
+    New-ADUser -Name $sam -SamAccountName $sam -UserPrincipalName "$sam@$($dom.DNSRoot)" `
+      -Path $ou -Description $desc -Enabled $true -PasswordNeverExpires $true `
+      -AccountPassword (ConvertTo-SecureString $pw -AsPlainText -Force) -ErrorAction Stop
+    Write-Host "[dc01] Created user $sam"
+  } catch {
+    if (Test-AlreadyExists $_) { Write-Host "[dc01] User $sam already present" }
+    else { throw }
+  }
 }
 $LabEnv.Keys | Where-Object { $_ -like 'USER_*' } | Sort-Object | ForEach-Object {
   New-LabUser ($_ -replace '^USER_') $LabEnv[$_] 'Lab test user'
 }
-if (-not (Get-ADGroup -Filter "Name -eq 'Helpdesk'")) {
-  New-ADGroup -Name Helpdesk -GroupScope Global -Path $ou
-}
+try { New-ADGroup -Name Helpdesk -GroupScope Global -Path $ou -ErrorAction Stop }
+catch { if (-not (Test-AlreadyExists $_)) { throw } }
 New-LabUser 'helpdesk' $LabEnv.HELPDESK_PASSWORD 'Helpdesk support account'
 Add-ADGroupMember Helpdesk -Members helpdesk -ErrorAction SilentlyContinue
 

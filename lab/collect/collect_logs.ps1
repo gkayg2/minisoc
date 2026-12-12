@@ -13,6 +13,11 @@
 #>
 param([int]$Hours = 24)
 $ErrorActionPreference = 'Stop'
+
+# PowerShell 5.1's "-Encoding utf8" writes a BOM, which makes Python's json.loads and
+# the log parsers choke on the first byte. Always write these files as UTF-8 *without* BOM.
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+function Write-TextNoBom($path, $text) { [System.IO.File]::WriteAllText($path, ($text -join "`n"), $Utf8NoBom) }
 $vagrant = if (Get-Command vagrant -ErrorAction SilentlyContinue) { 'vagrant' } else { 'C:\Program Files\Vagrant\bin\vagrant.exe' }
 $labDir  = Split-Path $PSScriptRoot -Parent               # ...\lab
 $repoRoot = Split-Path $labDir -Parent                    # ...\minisoc
@@ -28,20 +33,34 @@ function Is-Running($vm) {
 # --- web01 (Linux): copy auth.log and apache access.log via sudo cat over ssh ---
 if (Is-Running 'web01') {
   Write-Host "[collect] web01 auth.log + access.log"
-  & $vagrant ssh web01 -c "sudo cat /var/log/auth.log" 2>$null |
-    Set-Content (Join-Path $dest 'web01_auth.log') -Encoding utf8
-  & $vagrant ssh web01 -c "sudo cat /var/log/apache2/access.log" 2>$null |
-    Set-Content (Join-Path $dest 'web01_access.log') -Encoding utf8
+  Write-TextNoBom (Join-Path $dest 'web01_auth.log')   (& $vagrant ssh web01 -c "sudo cat /var/log/auth.log" 2>$null)
+  Write-TextNoBom (Join-Path $dest 'web01_access.log') (& $vagrant ssh web01 -c "sudo cat /var/log/apache2/access.log" 2>$null)
 }
 
-# --- dc01 / ws01 (Windows): run the collect provisioner, which writes to lab\.collect ---
+# --- Windows event collection -> lab\.collect\windows_<host>.jsonl ---
+# We run the exporter over WinRM straight to each host's lab IP, NOT through Vagrant.
+# Vagrant can't log in to a promoted domain controller (no local account), and its
+# NAT-forwarded WinRM port breaks after a VM suspend/resume; direct WinRM to the lab
+# IP sidesteps both. This needs the lab IPs in the host's WinRM TrustedHosts (one-time:
+# run lab\setup_dc_access.ps1). dc01 uses the domain account; ws01 the local one.
 $collectDir = Join-Path $labDir '.collect'
+New-Item -ItemType Directory -Force $collectDir | Out-Null
 Remove-Item "$collectDir\*.jsonl" -ErrorAction SilentlyContinue
-foreach ($vm in 'dc01','ws01') {
-  if (Is-Running $vm) {
-    Write-Host "[collect] $vm Security + Sysmon events"
-    & $vagrant provision $vm --provision-with collect 2>&1 |
+$exporter = Join-Path $labDir 'provision\common\collect_windows.ps1'
+$secPw    = ConvertTo-SecureString 'vagrant' -AsPlainText -Force
+$winHosts = @(
+  @{ name = 'dc01'; ip = '192.168.60.20'; user = 'lab.local\vagrant' }
+  @{ name = 'ws01'; ip = '192.168.60.30'; user = '.\vagrant' }
+)
+foreach ($h in $winHosts) {
+  Write-Host "[collect] $($h.name) Security + Sysmon events"
+  $cred = New-Object PSCredential($h.user, $secPw)
+  try {
+    Invoke-Command -ComputerName $h.ip -Authentication Negotiate -Credential $cred `
+      -FilePath $exporter -ArgumentList $Hours -ErrorAction Stop |
       Where-Object { $_ -match '\[collect\]' } | ForEach-Object { "  $_" }
+  } catch {
+    Write-Warning "$($h.name) WinRM failed ($($_.Exception.Message.Split([Environment]::NewLine)[0])). Is it running? Did you run lab\setup_dc_access.ps1 once?"
   }
 }
 Get-ChildItem "$collectDir\*.jsonl" -ErrorAction SilentlyContinue |
@@ -55,7 +74,7 @@ Get-ChildItem "$collectDir\*.jsonl" -ErrorAction SilentlyContinue |
   '192.168.60.30' = @{ hostname = 'ws01';  role = 'Workstation' }
   '192.168.60.40' = @{ hostname = 'web01'; role = 'Web server (Ubuntu)' }
   '192.168.60.50' = @{ hostname = 'kali';  role = 'Attacker' }
-} | ConvertTo-Json | Set-Content (Join-Path $dest 'assets.json') -Encoding utf8
+} | ConvertTo-Json | ForEach-Object { Write-TextNoBom (Join-Path $dest 'assets.json') $_ }
 
 Pop-Location
 Write-Host "`nCollected into $dest"

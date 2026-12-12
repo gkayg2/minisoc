@@ -56,6 +56,28 @@ def test_access_log_decodes_url(tmp_path):
     assert e.status_code == 500 and e.outcome == "failure"
 
 
+def test_ms012_correlates_backdoor_admin_by_sid(tmp_path):
+    """Real Windows 4732 events on a workstation record the added member only as a
+    SID (MemberName is "-"), so MS-012 must correlate create->admin by SID, not name.
+    Regression for the backdoor-admin detection against live telemetry."""
+    sid = "S-1-5-21-2161469020-398186129-2986553957-1002"
+    recs = [
+        {"TimeCreated": "2026-11-14T09:30:00.0000000Z", "EventID": 4720, "Channel": "Security",
+         "Computer": "WS01", "EventData": {"SubjectUserName": "vagrant",
+            "TargetUserName": "svc_backup", "TargetSid": sid}},
+        {"TimeCreated": "2026-11-14T09:30:05.0000000Z", "EventID": 4732, "Channel": "Security",
+         "Computer": "WS01", "EventData": {"SubjectUserName": "vagrant",
+            "TargetUserName": "Administrators", "MemberName": "-", "MemberSid": sid}},
+    ]
+    p = tmp_path / "windows_ws01.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    alerts = run_rules(RULES, load_logs(tmp_path, year=2026))
+    fired = {a.rule_id: a for a in alerts}
+    assert "MS-012" in fired, "backdoor admin (create -> admin by SID) not correlated"
+    assert fired["MS-012"].entity == {"account_key": sid}
+    assert "MS-010" in fired and fired["MS-010"].entity.get("target_user") == "svc_backup"
+
+
 # ---------------------------------------------------------------- end to end
 
 @pytest.fixture(scope="module")
@@ -77,7 +99,7 @@ def test_attack_story_entities(attack_alerts):
     assert by_id["MS-005"].entity == {"src_ip": "203.0.113.66", "host": "web01"}
     assert by_id["MS-006"].details["distinct_user"] >= 10
     assert by_id["MS-014"].entity["dst_ip"] == "192.0.2.150"
-    assert by_id["MS-012"].entity == {"target_user": "svc_backup2"}
+    assert by_id["MS-012"].entity == {"account_key": "svc_backup2"}
     assert by_id["MS-003"].count == 28        # every sqlmap request, even URL-encoded ones
 
 

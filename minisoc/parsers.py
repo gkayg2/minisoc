@@ -168,13 +168,23 @@ def _windows_record_to_event(rec: dict, raw: str) -> Optional[Event]:
     elif eid == 4720:
         ev.user = _lower(d.get("SubjectUserName"))      # who did it
         ev.target_user = _lower(d.get("TargetUserName"))  # account created
+        # account_key correlates create->admin across events (MS-012). Real Windows
+        # records the account's SID; prefer it, fall back to the name for simulated data.
+        ev.extra["account_key"] = d.get("TargetSid") or ev.target_user
     elif eid in (4732, 4728):
         ev.user = _lower(d.get("SubjectUserName"))
-        # MemberName is a DN like CN=svc_backup2,CN=Users,...; fall back to SID
-        member = d.get("MemberName") or d.get("MemberSid") or ""
-        cn = re.match(r"CN=([^,]+)", member)
-        ev.target_user = _lower(cn.group(1) if cn else member)
+        # The added member can arrive as a DN (CN=svc_backup2,CN=Users,...), a bare
+        # name, a literal "-" placeholder (local groups on a workstation), or only a SID.
+        member_name = d.get("MemberName")
+        if member_name in (None, "", "-"):
+            member_name = None
+        cn = re.match(r"CN=([^,]+)", member_name) if member_name else None
+        resolved = cn.group(1) if cn else member_name
+        member_sid = d.get("MemberSid")
+        ev.target_user = _lower(resolved) if resolved else (member_sid or "-")
         ev.group = d.get("TargetUserName")               # for 4732 this is the group name
+        # Match MS-012 by SID when present (what real 4732 events carry), else by name.
+        ev.extra["account_key"] = member_sid or _lower(resolved)
     elif eid == 4688:
         ev.user = _lower(d.get("SubjectUserName"))
         ev.process = _basename(d.get("NewProcessName"))
